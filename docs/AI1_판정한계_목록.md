@@ -94,6 +94,7 @@
 | 계산 오류의 오개념 | 설계상 MIS 코드 없음(ADR-02) |
 | OCR raw_text | 문제/풀이 분리 없음. structured provider는 deferred |
 | structured OCR provider | **deferred (2026-11-24)** — raw_text 유지, 사진은 힌트용, 채점·숙련도 미반영. 실사진/라벨 확보 후 재검토 |
+| REVIEW `step_list` | `REVIEW_REQUIRED`(사유 기반)에서 `step_list`의 `false`는 확정 오류가 아니다. `errors=[]`가 권위 |
 | 저장 | in-memory. 재시작 시 이력 소실 |
 | BKT | 파라미터 미피팅 |
 

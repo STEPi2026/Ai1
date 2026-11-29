@@ -563,7 +563,7 @@ subtype→부모 error_type 소속, 기존 ID 유지, `bkt_eligible` boolean, �
 
 | 항목 | 결과 |
 |---|---|
-| pytest | **1946 passed**, 1 warning (Starlette httpx deprecation) |
+| pytest | **1948 passed**, 1 warning (Starlette httpx deprecation) |
 | lint | `pyflakes app tests` → 0건 |
 | taxonomy validation | `validate_all()` → `[]` |
 | golden regression | 100 case · `correct`/`error_step`/`error_type`/`skill`/`state` **각 1.000** · 실패 0 · false mismatch 0 |

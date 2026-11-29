@@ -6,7 +6,7 @@
 ## 명령
 
 ```bash
-.venv\Scripts\python -m pytest            # 전체 (현재 1946 passed)
+.venv\Scripts\python -m pytest            # 전체 (현재 1948 passed)
 .venv\Scripts\pyflakes app tests eval     # lint (0건 유지)
 .venv\Scripts\uvicorn app.main:app --reload
 ```
@@ -68,7 +68,10 @@ BKT는 `is_correct_outcome()`으로 **이진 관측만** 한다(error_type을 ou
   현재 text only. 흐림/어두움/빈 이미지 → "인식 불가 코드" 필요.
 - **`analysis_status`**: ~~현 계약은 `unrecognized` 배열로만 표현한다~~ → **구현됨(2026-11-13)**.
   `ANALYZED` / `REVIEW_REQUIRED` / `UNKNOWN`. UNKNOWN은 422 + `detail.analysis_status`.
-  `REVIEW_REQUIRED`는 `correct=null`이며 Knowledge State를 갱신하지 않는다.
+  `REVIEW_REQUIRED`는 두 경로다. `review_reasons` 기반(예: 분기 답)은 `correct=null`이고
+  Knowledge State를 갱신하지 않는다. `unrecognized` 기반 부분 판정은 `correct`/`errors`/
+  `observations`가 채워질 수 있고 AI① 내부 상태는 갱신되지만, AI②/Backend 숙련도에는
+  반영하지 않는다.
 - **응답 필드 네이밍**: 앱이 `step_list` / `is_correct` / `first_error_step_index` /
   `misconception_tag`를 읽는다. 현 필드는 `steps_latex` / `valid` / `error_step` / `misconception_ids`.
   앱을 현 계약에 맞출지 alias를 노출할지 **결정 필요**(대조표 §4-4).

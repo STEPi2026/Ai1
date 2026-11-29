@@ -762,6 +762,32 @@ def _alignment_is_usable(alignment: "StepAlignment | None") -> bool:
     )
 
 
+def _wrong_value_carriers(verdict) -> list[bool]:
+    """각 단계가 '틀린 값을 이어받은' 단계인지 표시한다.
+
+    ``valid=False`` 이거나, 기준 단계(``ref_step_no``)가 wrong-value 계보에
+    있으면 True 다. 유효한 변형이라도 이미 틀린 값에서 출발했다면 연쇄 오류의
+    기준이 된다. 반대로 유효하고 값이 올바른 단계는 다음 오류를 억제하지 않는다.
+    """
+    valid = list(verdict.valid)
+    refs = list(getattr(verdict, "ref_step_no", []) or [])
+    carriers = [v is False for v in valid]
+    changed = True
+    while changed:
+        changed = False
+        for i, is_carrier in enumerate(carriers):
+            if is_carrier:
+                continue
+            ref = refs[i] if i < len(refs) else None
+            if ref is None:
+                continue
+            j = ref - 1
+            if 0 <= j < len(carriers) and carriers[j]:
+                carriers[i] = True
+                changed = True
+    return carriers
+
+
 def _classify_error_steps(
     problem: Problem,
     verdict,
@@ -775,23 +801,25 @@ def _classify_error_steps(
 
     연쇄(downstream) 판별은 두 신호의 OR 다:
       (1) 기준 줄 자체가 오류(valid=False) — 기존 규칙(Phase 7-2-1)
-      (2) 기준 줄이 '학생이 틀린 값을 올바르게 이어받아 만든' 줄이고(기준이
-          verified), 그 기준 줄도 오류 후보도 모두 정답 경로 밖에 있을 때 —
-          Phase 7-3 추가. 이 경우 후보는 이미 벗어난 경로 위의 계산 차이다.
+      (2) 기준 줄이 '틀린 값을 이어받은'(wrong-value 계보) 줄이고, 그 기준
+          줄도 오류 후보도 모두 정답 경로 밖에 있을 때 — Phase 7-3 추가.
+          이 경우 후보는 이미 벗어난 경로 위의 계산 차이다.
 
     (2) 는 두 줄이 '둘 다' off-path 일 때만 적용한다. 후보 단계가 정답 경로로
     돌아와 있으면(예: 틀린 줄 위에서 우연히 정답에 도달) 그 오류는 독립적이다.
 
     (2) 는 정답 정렬이 실제로 성립했을 때만 판단한다(추측 금지). 기준 줄이
-    verified 가 아니거나 정렬이 불확실하면 판단하지 않는다.
+    wrong-value 계보가 아니거나 정렬이 불확실하면 판단하지 않는다.
 
     개념 오류/오독은 연쇄 구간이어도 기록한다 — 새 원인일 수 있기 때문이다.
-    '기준 줄이 유효한 단계'인 오류는 항상 독립 오류로 기록한다.
+    기준 줄이 유효하고 값도 올바른(오류 계보가 아닌) 단계라면, 정답 경로 밖
+    표현이더라도 그 뒤의 오류는 독립 오류로 기록한다.
     """
     errors: list[ErrorRecord] = []
     downstream: list[int] = []
     candidate_indices = [i for i, v in enumerate(verdict.valid) if v is False]
     use_alignment = _alignment_is_usable(alignment)
+    wrong_value = _wrong_value_carriers(verdict)
 
     for i in candidate_indices:
         ref = verdict.ref_step_no[i] if i < len(verdict.ref_step_no) else None
@@ -800,6 +828,11 @@ def _classify_error_steps(
         # 기준 줄이 스스로 '오류'가 아니라면, 즉 학생이 틀린 값을 올바르게 이어받아
         # 만든 줄이라면, 그 정렬 결과로 올바른 경로에서 벗어났는지 본다.
         baseline_verified = ref_idx is not None and verdict.valid[ref_idx] is True
+        baseline_carries_wrong = bool(
+            ref_idx is not None
+            and 0 <= ref_idx < len(wrong_value)
+            and wrong_value[ref_idx]
+        )
         baseline_off_path = (
             use_alignment
             and ref is not None
@@ -811,7 +844,12 @@ def _classify_error_steps(
         candidate_off_path = (
             use_alignment and alignment.solution_step_for(i + 1) is None
         )
-        in_error_run = baseline_is_error or (baseline_off_path and candidate_off_path)
+        # 기준 줄이 유효해도 '틀린 값을 이어받은' 계보일 때만 연쇄로 본다.
+        # 유효하고 값이 올바른(정답 경로 밖 표현일 뿐인) 단계 뒤의 오류는
+        # 독립 오류로 기록한다.
+        in_error_run = baseline_is_error or (
+            baseline_carries_wrong and baseline_off_path and candidate_off_path
+        )
         info = classify(problem.problem_latex, step_texts, i)
         if in_error_run and info.error_type not in ("concept_error", "comprehension"):
             # 이전 오류에서 이어진 계산 차이 — 독립 오류로 확정하지 않는다

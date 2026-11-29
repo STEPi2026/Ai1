@@ -148,7 +148,7 @@ AI① 제안:
 
 | 필드 | 변경 | 비고 |
 |---|---|---|
-| `correct` | `bool` → `bool \| null` | `REVIEW_REQUIRED`일 때 `null`. Backend 확인 완료 |
+| `correct` | `bool` → `bool \| null` | 새 "판정 불가" `REVIEW_REQUIRED`(형태/해 집합)에서 `null`. `unrecognized` 기반 부분 판정은 기존처럼 `true`/`false`(§6.1) |
 | `analysis_status` | 값 변화 없음 | `ANALYZED` / `REVIEW_REQUIRED` / `UNKNOWN` 그대로 |
 | `error_step`, `error_type`, `error_subtype` | 의미 변화 없음 | 형태 위반은 §5 정책 |
 | `steps_latex`, `valid`, `unrecognized` | 변화 없음 | |
@@ -364,8 +364,9 @@ Backend 계획 1번("`answer_form` 이 없으면 `problem_type` 을 보내지 �
 - `E_UNSUPPORTED_FUNCTION`(422, 저장 없음, `retryable=false`) — B4 확정 후 추가.
   `parse_line` 이 `f(x)` 를 `f*x` 로 오독하므로 함수 표기는 판정 전에 거절한다.
 - `E_INVALID_TARGET_FORM`(422, 저장 없음, `retryable=false`, FAILED 미사용)
-- `correct: bool | null` — `REVIEW_REQUIRED` 에서만 `null`
-- `REVIEW_REQUIRED`: `errors=[]`, `error_step=null`, KnowledgeObservation 미생성
+- `correct: bool | null` — 새 "판정 불가" `REVIEW_REQUIRED` 에서만 `null`
+- `REVIEW_REQUIRED`(판정 불가 경로): `errors=[]`, `error_step=null`, KnowledgeObservation 미생성.
+  `unrecognized` 기반 부분 판정은 별도이며 `correct`/`errors`/`observations`가 채워질 수 있다(§6.1).
 - 형태 위반: `procedure` + `method_mismatch` (관측 Skill 귀속, 오개념 없음)
 - 같은 `attempt_id` 에 다른 `problem_type`/`target_form` → 409 `E_ATTEMPT_CONFLICT`
 

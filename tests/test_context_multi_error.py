@@ -290,3 +290,47 @@ def test_no_new_public_fields_added():
         "error_type", "error_subtype", "skill_ids", "misconception_ids", "confidence",
         "evidence_latex", "description_ko",
     }
+
+
+# ===========================================================================
+# 7. 유효하지만 정답 경로 밖인 단계 뒤의 오류 (2026-11-29)
+# ===========================================================================
+
+def test_valid_off_path_step_does_not_suppress_following_error():
+    """기준 단계가 오류 값 계보가 아니면 다음 오류를 억제하지 않는다.
+
+    ``6=2x`` 는 문제식과 동치인 유효한 변형이지만 공식 풀이에는 없다.
+    값이 올바른 단계이므로 그 뒤의 ``6=2x+1`` 은 독립 계산 오류로 기록된다.
+    (억제하면 ``correct=false`` + ``errors=[]`` 가 되어 AI② 계약과 충돌한다.)
+    """
+    problem = Problem(
+        problem_id="P-VALID-OFF", problem_latex="2x=6", skills=["linear_equation"]
+    )
+    solution = CorrectSolution(
+        solution_id="SOL-VALID-OFF",
+        problem_id="P-VALID-OFF",
+        steps=[
+            SolutionStep(step_no=1, latex_text="2x=6"),
+            SolutionStep(step_no=2, latex_text="x=3"),
+        ],
+        answer_latex="x=3",
+    )
+    attempt = StudentAttempt(
+        attempt_id="A-VALID-OFF",
+        student_id="S1",
+        problem_id="P-VALID-OFF",
+        solution_text="2x=6\n6=2x\n6=2x+1",
+    )
+    r = analyze_attempt(problem, attempt, solution=solution)
+    assert r.correct is False
+    assert [e.step_no for e in r.errors] == [3]
+    assert r.suppressed_downstream_steps == []
+    assert r.api_response["error_step"] == 3
+    assert "errors" not in r.api_response  # errors 는 top-level 응답 필드에서 온다
+
+
+def test_valid_step_with_wrong_value_still_suppresses_downstream():
+    """틀린 값을 이어받은 유효 단계 뒤의 계산 차이는 계속 연쇄로 억제한다."""
+    r = run("C10", ["2(x-3)=6", "2x=13", "13=2x", "2x=14"])
+    assert [e.step_no for e in r.errors] == [2]
+    assert r.suppressed_downstream_steps == [4]
