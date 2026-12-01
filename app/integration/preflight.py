@@ -32,12 +32,17 @@ from app.integration.host_policy import split_allowed_hosts
 
 MAX_TIMEOUT_SECONDS = 25.0
 DEFAULT_TIMEOUT_SECONDS = 8.0
-SUPPORTED_OCR_PROVIDER = "google_vision"
+SUPPORTED_OCR_PROVIDERS = ("google_vision", "gemini")
+SUPPORTED_OCR_PROVIDER = "google_vision"  # backwards-compatible alias
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 15.0
 
 ENV_OCR_PROVIDER = "AI1_OCR_PROVIDER"
 ENV_TIMEOUT = "GOOGLE_VISION_TIMEOUT_SECONDS"
 ENV_ALLOWED_HOSTS = "AI1_OCR_ALLOWED_HOSTS"
 ENV_DOCS = "AI1_ENABLE_DOCS"
+ENV_GEMINI_API_KEY = "GEMINI_API_KEY"
+ENV_GEMINI_TIMEOUT = "AI1_GEMINI_TIMEOUT_SECONDS"
+ENV_GEMINI_MODEL = "AI1_GEMINI_OCR_MODEL"
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -64,17 +69,17 @@ def check_ocr_provider() -> PreflightCheck:
             message=(f"{ENV_OCR_PROVIDER} 미선택 — 설정 전에는 /ocr 이 "
                      "503 E_OCR_NOT_CONFIGURED 로 응답한다."),
         )
-    if raw == SUPPORTED_OCR_PROVIDER:
+    if raw in SUPPORTED_OCR_PROVIDERS:
         return PreflightCheck(
             code="OCR_PROVIDER",
             ok=True,
-            message=f"{ENV_OCR_PROVIDER}=google_vision 선택됨.",
+            message=f"{ENV_OCR_PROVIDER}={raw} 선택됨.",
         )
     return PreflightCheck(
         code="OCR_PROVIDER",
         ok=False,
         message=(f"{ENV_OCR_PROVIDER} 가 미지원 값을 담고 있다 — "
-                 "지원 값은 'google_vision' 뿐이다."),
+                 "지원 값은 'google_vision', 'gemini' 이다."),
     )
 
 
@@ -205,6 +210,84 @@ def check_docs_hidden() -> PreflightCheck:
     )
 
 
+def check_gemini_credentials() -> PreflightCheck:
+    raw = os.environ.get(ENV_GEMINI_API_KEY, "").strip()
+    if not raw:
+        return PreflightCheck(
+            code=ENV_GEMINI_API_KEY,
+            ok=False,
+            message=(f"{ENV_GEMINI_API_KEY} 미설정 — Gemini OCR 실호출에는 API 키가 "
+                     "필요하다. 값은 비노출이다."),
+        )
+    return PreflightCheck(
+        code=ENV_GEMINI_API_KEY,
+        ok=True,
+        message=f"{ENV_GEMINI_API_KEY} 설정됨 — 값은 비노출이다.",
+    )
+
+
+def check_gemini_timeout() -> PreflightCheck:
+    raw = os.environ.get(ENV_GEMINI_TIMEOUT)
+    if raw is None or not raw.strip():
+        return PreflightCheck(
+            code=ENV_GEMINI_TIMEOUT,
+            ok=True,
+            message=(f"{ENV_GEMINI_TIMEOUT} 미설정 — 기본 "
+                     f"{DEFAULT_GEMINI_TIMEOUT_SECONDS:g}초를 사용한다."),
+        )
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return PreflightCheck(
+            code=ENV_GEMINI_TIMEOUT,
+            ok=False,
+            message=(f"{ENV_GEMINI_TIMEOUT} 가 양의 수가 아니다 — 0보다 크고 "
+                     f"{MAX_TIMEOUT_SECONDS:g}초 이하인 값이 필요하다."),
+        )
+    if not math.isfinite(value) or value <= 0:
+        return PreflightCheck(
+            code=ENV_GEMINI_TIMEOUT,
+            ok=False,
+            message=(f"{ENV_GEMINI_TIMEOUT} 가 양의 유한한 수가 아니다 — 0보다 크고 "
+                     f"{MAX_TIMEOUT_SECONDS:g}초 이하인 값이 필요하다."),
+        )
+    if value > MAX_TIMEOUT_SECONDS:
+        return PreflightCheck(
+            code=ENV_GEMINI_TIMEOUT,
+            ok=False,
+            message=(f"{ENV_GEMINI_TIMEOUT} 가 상한 {MAX_TIMEOUT_SECONDS:g}초를 "
+                     "초과한다 — 초과 설정은 fail-closed 503 이다."),
+        )
+    return PreflightCheck(
+        code=ENV_GEMINI_TIMEOUT,
+        ok=True,
+        message=(f"{ENV_GEMINI_TIMEOUT} 유효 — 0 초과 "
+                 f"{MAX_TIMEOUT_SECONDS:g}초 이하 범위 안이다."),
+    )
+
+
+def check_gemini_model() -> PreflightCheck:
+    raw = os.environ.get(ENV_GEMINI_MODEL)
+    if raw is None:
+        return PreflightCheck(
+            code=ENV_GEMINI_MODEL,
+            ok=True,
+            message=f"{ENV_GEMINI_MODEL} 미설정 — 기본 모델을 사용한다.",
+        )
+    if not raw.strip():
+        return PreflightCheck(
+            code=ENV_GEMINI_MODEL,
+            ok=False,
+            message=(f"{ENV_GEMINI_MODEL} 가 비어 있다 — 모델 ID를 지정하거나 "
+                     "환경변수를 제거해 기본 모델을 사용하십시오 (값은 비노출)."),
+        )
+    return PreflightCheck(
+        code=ENV_GEMINI_MODEL,
+        ok=True,
+        message=f"{ENV_GEMINI_MODEL} 설정됨 — 값은 비노출이다.",
+    )
+
+
 CHECKS = (
     check_ocr_provider,
     check_google_credentials,
@@ -214,10 +297,22 @@ CHECKS = (
     check_docs_hidden,
 )
 
+GEMINI_CHECKS = (
+    check_ocr_provider,
+    check_gemini_credentials,
+    check_gemini_timeout,
+    check_gemini_model,
+    check_allowed_hosts,
+    check_internal_keys,
+    check_docs_hidden,
+)
+
 
 def run_preflight() -> list[PreflightCheck]:
     """모든 점검을 실행해 결과 목록을 돌려준다. 값을 절대 반환하지 않는다."""
-    return [check() for check in CHECKS]
+    selected = os.environ.get(ENV_OCR_PROVIDER, "").strip().lower()
+    checks = GEMINI_CHECKS if selected == "gemini" else CHECKS
+    return [check() for check in checks]
 
 
 def preflight_report() -> str:

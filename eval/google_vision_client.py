@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -72,6 +73,9 @@ FEATURE_TYPE = "DOCUMENT_TEXT_DETECTION"
 #: 허용하는 이미지 소스 스킴.
 ALLOWED_URI_SCHEMES = ("gs://", "https://")
 
+#: 로컬 base64 입력의 최대 크기 — 앱 provider 와 동일한 10MB.
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
 #: ADC 토큰을 얻을 때 쓰는 gcloud 명령.
 GCLOUD_ADC_COMMAND = ["gcloud", "auth", "application-default", "print-access-token"]
 
@@ -113,6 +117,12 @@ def uri_ref(uri: str) -> str:
     참조만 남긴다 (같은 이미지면 같은 참조).
     """
     digest = hashlib.sha256((uri or "").encode("utf-8")).hexdigest()
+    return "sha256:" + digest[:16]
+
+
+def content_ref(image_bytes: bytes) -> str:
+    """로컬 이미지 바이트의 **비가역 참조**. 경로를 기록하지 않는다."""
+    digest = hashlib.sha256(bytes(image_bytes)).hexdigest()
     return "sha256:" + digest[:16]
 
 
@@ -216,22 +226,26 @@ def _default_runner(command: list[str]):
 # 요청 본문
 # ---------------------------------------------------------------------------
 
+def _validate_feature_type(feature_type: str) -> None:
+    if feature_type != FEATURE_TYPE:
+        raise ValueError(
+            "이 데모는 {} 만 쓴다 — 다른 OCR 기능은 같은 이미지의 무료 unit 을 "
+            "추가로 소비한다.".format(FEATURE_TYPE)
+        )
+
+
 def build_body(
     image_uri: str,
     *,
     language_hint: str | None = None,
     feature_type: str = FEATURE_TYPE,
 ) -> dict:
-    """`images:annotate` 요청 본문을 만든다.
+    """`images:annotate` 요청 본문을 만든다 (URI 입력).
 
     **OCR 기능은 하나만** 넣는다. `languageHints` 는 `imageContext` 에 넣는다
     (`DOCUMENT_TEXT_DETECTION` 의 언어 힌트 위치).
     """
-    if feature_type != FEATURE_TYPE:
-        raise ValueError(
-            "이 데모는 {} 만 쓴다 — 다른 OCR 기능은 같은 이미지의 무료 unit 을 "
-            "추가로 소비한다.".format(FEATURE_TYPE)
-        )
+    _validate_feature_type(feature_type)
     if not isinstance(image_uri, str) or not image_uri:
         raise ValueError("image_uri 가 없다")
     if not image_uri.startswith(ALLOWED_URI_SCHEMES):
@@ -243,6 +257,37 @@ def build_body(
 
     request: dict[str, Any] = {
         "image": {"source": {"imageUri": image_uri}},
+        "features": [{"type": feature_type}],
+    }
+    if language_hint:
+        request["imageContext"] = {"languageHints": [language_hint]}
+    return {"requests": [request]}
+
+
+def build_body_from_bytes(
+    image_bytes: bytes,
+    *,
+    language_hint: str | None = None,
+    feature_type: str = FEATURE_TYPE,
+) -> dict:
+    """`images:annotate` 요청 본문을 만든다 (로컬 bytes → base64 content).
+
+    로컬 파일을 공개 HTTPS URL로 노출하지 않기 위한 경로다. Vision API는
+    ``image.source.imageUri`` 대신 ``image.content``(base64)를 받을 수 있다.
+    **OCR 기능은 하나만** 넣고, 10MB를 넘으면 거부한다.
+    """
+    _validate_feature_type(feature_type)
+    if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+        raise ValueError("image_bytes 가 비어 있다")
+    data = bytes(image_bytes)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError(
+            "이미지가 너무 크다: {} bytes (최대 {} bytes)".format(
+                len(data), MAX_IMAGE_BYTES
+            )
+        )
+    request: dict[str, Any] = {
+        "image": {"content": base64.b64encode(data).decode("ascii")},
         "features": [{"type": feature_type}],
     }
     if language_hint:

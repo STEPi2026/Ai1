@@ -8,6 +8,7 @@ fixture 는 **공식 Vision 응답 구조**를 따른다:
 """
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import threading
@@ -778,6 +779,104 @@ def test_invalid_image_uri_is_rejected():
     for bad in ("http://x.invalid/a.png", "file:///etc/passwd", ""):
         with pytest.raises(ValueError):
             client.build_body(bad)
+
+
+# ---------------------------------------------------------------------------
+# 로컬 base64 입력 (평가 전용)
+# ---------------------------------------------------------------------------
+
+def test_build_body_from_bytes_uses_base64_content():
+    raw = b"\xff\xd8\xff\xe0PILOT"
+    body = client.build_body_from_bytes(raw, language_hint="ko")
+    request = body["requests"][0]
+    assert "source" not in request["image"]
+    assert base64.b64decode(request["image"]["content"]) == raw
+    assert request["features"] == [{"type": "DOCUMENT_TEXT_DETECTION"}]
+    assert request["imageContext"]["languageHints"] == ["ko"]
+    with pytest.raises(ValueError):
+        client.build_body_from_bytes(raw, feature_type="TEXT_DETECTION")
+
+
+def test_build_body_from_bytes_rejects_empty_and_oversize(monkeypatch):
+    with pytest.raises(ValueError):
+        client.build_body_from_bytes(b"")
+    monkeypatch.setattr(client, "MAX_IMAGE_BYTES", 4)
+    with pytest.raises(ValueError):
+        client.build_body_from_bytes(b"12345")
+
+
+def test_manifest_accepts_local_path(tmp_path):
+    image = tmp_path / "pilot.jpg"
+    image.write_bytes(b"\xff\xd8\xff\xd9")
+    manifest = tmp_path / "images.json"
+    manifest.write_text(
+        json.dumps([{"id": "L1", "path": str(image)}]), encoding="utf-8"
+    )
+    assert probe.load_manifest(manifest) == [{"id": "L1", "path": str(image)}]
+
+
+def test_manifest_rejects_uri_and_path_together(tmp_path):
+    manifest = tmp_path / "images.json"
+    manifest.write_text(
+        json.dumps([{"id": "L1", "uri": "gs://b/a.png", "path": "a.png"}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(probe.ProbeError):
+        probe.load_manifest(manifest)
+
+
+def test_local_file_run_uses_base64_and_content_ref(tmp_path):
+    image = tmp_path / "pilot.jpg"
+    image.write_bytes(b"\xff\xd8PILOT")
+    transport = FakeTransport()
+    local = tmp_path / "gv"
+    summary = probe.run_probe(
+        [{"id": "L1", "path": str(image)}],
+        transport=transport,
+        local_dir=local,
+        dry_run=False,
+        max_calls=1,
+        token=FAKE_TOKEN,
+    )
+    assert summary["called"] == 1
+    assert summary["succeeded"] == 1
+    assert len(transport.calls) == 1
+    request = transport.calls[0]["body"]["requests"][0]
+    assert "source" not in request["image"]
+    assert base64.b64decode(request["image"]["content"]) == image.read_bytes()
+    assert summary["results"][0]["source_image_ref"] == client.content_ref(
+        image.read_bytes()
+    )
+    assert probe.used_calls(local / "call_budget.jsonl") == 1
+    # 로컬 경로는 요약·원본·결과·로그 어디에도 남지 않는다.
+    assert str(image) not in json.dumps(summary, ensure_ascii=False)
+    for path in list(local.rglob("*.json")) + list(local.rglob("*.jsonl")):
+        assert str(image) not in path.read_text(encoding="utf-8")
+
+
+def test_local_file_dry_run_validates_without_writes(tmp_path):
+    image = tmp_path / "pilot.jpg"
+    image.write_bytes(b"\xff\xd8PILOT")
+    local = tmp_path / "gv"
+    summary = probe.run_probe(
+        [{"id": "L1", "path": str(image)}],
+        local_dir=local,
+        dry_run=True,
+        max_calls=1,
+    )
+    assert summary["called"] == 0
+    assert not local.exists()
+
+
+def test_local_file_missing_is_rejected_in_dry_run(tmp_path):
+    local = tmp_path / "gv"
+    with pytest.raises(probe.ProbeError):
+        probe.run_probe(
+            [{"id": "L1", "path": str(tmp_path / "missing.jpg")}],
+            local_dir=local,
+            dry_run=True,
+            max_calls=1,
+        )
 
 
 def test_access_token_never_appears_in_outputs(tmp_path):

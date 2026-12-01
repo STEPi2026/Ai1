@@ -33,6 +33,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch):
         preflight.ENV_ALLOWED_HOSTS,
         "AI1_INTERNAL_API_KEYS",
         preflight.ENV_DOCS,
+        preflight.ENV_GEMINI_API_KEY,
+        preflight.ENV_GEMINI_TIMEOUT,
+        preflight.ENV_GEMINI_MODEL,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -295,3 +298,67 @@ def test_module_imports_no_network_libraries():
     for banned in ("import socket", "import requests", "import urllib",
                    "import http", "from urllib", "from http", "import urllib3"):
         assert banned not in source
+
+
+# ===========================================================================
+# Gemini provider 분기
+# ===========================================================================
+
+def test_provider_gemini_is_ok_and_uses_gemini_checks(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    checks = preflight.run_preflight()
+    assert len(checks) == 7
+    [provider] = _by_code(checks, "OCR_PROVIDER")
+    assert provider.ok is True
+    codes = {check.code for check in checks}
+    assert {"GEMINI_API_KEY", "AI1_GEMINI_TIMEOUT_SECONDS", "AI1_GEMINI_OCR_MODEL"} <= codes
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in codes
+    assert "GOOGLE_VISION_TIMEOUT_SECONDS" not in codes
+
+
+def test_gemini_api_key_is_checked_without_echo(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    monkeypatch.setenv(preflight.ENV_GEMINI_API_KEY, "dummy-gemini-key-value")
+    [check] = _by_code(preflight.run_preflight(), "GEMINI_API_KEY")
+    assert check.ok is True
+    assert "dummy-gemini-key-value" not in check.message
+
+
+def test_gemini_api_key_missing_is_not_ok(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    [check] = _by_code(preflight.run_preflight(), "GEMINI_API_KEY")
+    assert check.ok is False
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "25.1", "inf", "nan"])
+def test_gemini_timeout_bad_values(clean_env, monkeypatch, bad):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    monkeypatch.setenv(preflight.ENV_GEMINI_TIMEOUT, bad)
+    [check] = _by_code(preflight.run_preflight(), "AI1_GEMINI_TIMEOUT_SECONDS")
+    assert check.ok is False
+    if bad not in {"0", "-1"}:
+        assert bad not in check.message
+
+
+def test_gemini_timeout_default_and_boundary(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    [default] = _by_code(preflight.run_preflight(), "AI1_GEMINI_TIMEOUT_SECONDS")
+    assert default.ok is True
+    monkeypatch.setenv(preflight.ENV_GEMINI_TIMEOUT, "25")
+    [boundary] = _by_code(preflight.run_preflight(), "AI1_GEMINI_TIMEOUT_SECONDS")
+    assert boundary.ok is True
+
+
+def test_gemini_model_blank_is_not_ok(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    monkeypatch.setenv(preflight.ENV_GEMINI_MODEL, "   ")
+    [check] = _by_code(preflight.run_preflight(), "AI1_GEMINI_OCR_MODEL")
+    assert check.ok is False
+
+
+def test_gemini_model_set_is_ok_without_echo(clean_env, monkeypatch):
+    monkeypatch.setenv(preflight.ENV_OCR_PROVIDER, "gemini")
+    monkeypatch.setenv(preflight.ENV_GEMINI_MODEL, "gemini-test-model")
+    [check] = _by_code(preflight.run_preflight(), "AI1_GEMINI_OCR_MODEL")
+    assert check.ok is True
+    assert "gemini-test-model" not in check.message

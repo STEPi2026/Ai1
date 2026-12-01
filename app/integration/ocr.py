@@ -221,10 +221,16 @@ def require_ocr_provider() -> OcrProvider:
 
         provider = GoogleVisionProvider.from_environment()
         register_ocr_provider(provider)
+    elif provider is None and selected == "gemini":
+        # Lazy import keeps Gemini/httpx configuration out of unconfigured runs.
+        from app.integration.gemini_ocr import GeminiOcrProvider
+
+        provider = GeminiOcrProvider.from_environment()
+        register_ocr_provider(provider)
     elif provider is None and selected:
         raise OcrNotConfiguredError(
             "지원하지 않는 OCR provider 설정입니다: {!r}. "
-            "현재 지원값은 'google_vision' 입니다.".format(selected)
+            "현재 지원값은 'google_vision', 'gemini' 입니다.".format(selected)
         )
     if provider is None:
         raise OcrNotConfiguredError(

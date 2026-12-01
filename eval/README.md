@@ -44,7 +44,7 @@ eval/
   google_vision_client.py   Vision 호출 래퍼 (ADC, 표준 라이브러리 전용 — 신규 dependency 없음)
   google_vision_adapter.py  Vision 응답 → 평가용 중간 구조 (raw text OCR 까지만)
   google_vision_probe.py    Vision 데모 평가기 (기본 dry-run · 누적 40회 상한)
-  test_google_vision.py     Vision 데모 계약 테스트 43건 (fake 응답만 사용)
+  test_google_vision.py     Vision 데모 계약 테스트 50건 (fake 응답만 사용)
 ---
 
 ## 2. 실행 순서
@@ -291,11 +291,16 @@ python eval\google_vision_probe.py --run --max-calls 20 --language-hint ko
 
 | 항목 | 경로 |
 |---|---|
-| 입력 manifest | `eval/_local/google_vision/images.json` — `[{"id": "G01", "uri": "gs://..."}, ...]` |
+| 입력 manifest | `eval/_local/google_vision/images.json` — `[{"id": "G01", "uri": "gs://..."}, ...]` 또는 `[{"id": "L01", "path": "C:/.../image.jpg"}, ...]` |
 | 원본 응답 | `eval/_local/google_vision/raw/<run_id>__<image_id>.json` — run·image 로 유일 |
 | 평가용 중간 구조 | `eval/_local/google_vision/results/<run_id>__<image_id>.json` |
 | **호출 슬롯 원장** | `eval/_local/google_vision/call_budget.jsonl` — **API 요청 전에** 슬롯을 예약하고 flush+fsync 한다 |
 | 호출 로그(결과) | `eval/_local/google_vision/call_log.jsonl` — 예약된 슬롯의 결과 |
+
+> **로컬 base64 입력**: manifest에 `uri` 대신 `path`를 넣으면 파일 bytes를
+> base64 `image.content`로 보낸다. 10MB 이하, `uri`와 `path` 동시 사용 금지.
+> dry-run은 파일 존재/크기만 검증하고 호출·쓰기를 하지 않는다. 로컬 경로는
+> 기록하지 않고 `sha256:` 참조만 남긴다. 같은 원장·월 정책·누적 상한을 쓴다.
 
 **전부 `eval/_local/` 아래** — gitignore 확인 완료. (참고: 측정 도구의 manifest URI 스킴은
 eval 전용 계약으로 `gs://`와 `https://`를 모두 받는다. **앱 runtime provider(`/ocr`)는

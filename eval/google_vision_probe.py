@@ -127,13 +127,18 @@ def _record_outcome(
 # ---------------------------------------------------------------------------
 
 def load_manifest(path: Path) -> list[dict]:
-    """이미지 manifest 를 읽는다. ``[{"id": "G01", "uri": "gs://..."}, ...]``"""
+    """이미지 manifest 를 읽는다.
+
+    ``[{"id": "G01", "uri": "gs://..."}, ...]`` 또는 로컬 평가용
+    ``[{"id": "L01", "path": "C:/.../image.jpg"}, ...]``.
+    ``uri`` 와 ``path`` 중 **정확히 하나**가 있어야 한다.
+    """
     path = Path(path)
     if not path.exists():
         raise ProbeError(
             "이미지 manifest 가 없다: {}\n"
-            "Backend presigned URL 이나 GCS 경로를 **실행 직전에** 준비해 "
-            "manifest 파일로 저장한다.".format(path)
+            "Backend presigned URL·GCS 경로 또는 **로컬 이미지 path**를 "
+            "실행 직전에 준비해 manifest 파일로 저장한다.".format(path)
         )
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -152,13 +157,39 @@ def load_manifest(path: Path) -> list[dict]:
             raise ProbeError("manifest 항목 형식이 아니다")
         image_id = entry.get("id")
         uri = entry.get("uri")
-        if not image_id or not uri:
-            raise ProbeError("manifest 항목에 id/uri 가 없다: {!r}".format(entry))
+        local_path = entry.get("path")
+        if not image_id or (not uri and not local_path):
+            raise ProbeError(
+                "manifest 항목에 id 와 uri/path 중 하나가 필요하다: {!r}".format(entry)
+            )
+        if uri and local_path:
+            raise ProbeError(
+                "manifest 항목에 uri 와 path 를 동시에 둘 수 없다: {!r}".format(entry)
+            )
         if image_id in seen:
             raise ProbeError("manifest 에 중복 id 가 있다: {}".format(image_id))
         seen.add(image_id)
-        out.append({"id": image_id, "uri": uri})
+        if local_path:
+            resolved = Path(local_path).expanduser()
+            if not resolved.is_absolute():
+                resolved = path.parent / resolved
+            out.append({"id": image_id, "path": str(resolved)})
+        else:
+            out.append({"id": image_id, "uri": uri})
     return out
+
+
+def _read_local_image(local_path: str | Path) -> bytes:
+    """로컬 이미지 bytes를 읽는다. 실패는 ProbeError로 정규화한다."""
+    path = Path(local_path)
+    if not path.is_file():
+        raise ProbeError("로컬 이미지가 없다: {}".format(path))
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise ProbeError(
+            "로컬 이미지를 읽을 수 없다: {} ({})".format(path, type(exc).__name__)
+        ) from None
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +261,13 @@ def run_probe(
 
     if dry_run:
         # dry-run 은 **아무것도 쓰지 않고** 호출도 하지 않는다.
+        # 로컬 path 는 존재/크기/base64 변환 가능 여부만 검증한다.
+        for item in selected:
+            if item.get("path"):
+                image_bytes = _read_local_image(item["path"])
+                client.build_body_from_bytes(
+                    image_bytes, language_hint=language_hint
+                )
         return summary
 
     # 실제 호출에는 **확인된** 월별 무료 한도 정책이 필수다 (fail-closed).
@@ -253,13 +291,15 @@ def run_probe(
     with call_log.open("a", encoding="utf-8") as log_file:
         for item in selected:
             image_id = item["id"]
-            uri = item["uri"]
-            # presigned URL 은 **기록하지 않는다** — 참조만 남긴다.
-            image_ref = client.uri_ref(uri)
+            local_path = item.get("path")
+            uri = item.get("uri")
+            redact_targets: list[str] = []
+            image_bytes = None
+
             row = {
                 "id": image_id,
                 "run_id": run_id,
-                "source_image_ref": image_ref,
+                "source_image_ref": None,
                 "language_hint": language_hint,
                 "feature": client.FEATURE_TYPE,
                 "raw_response_file": None,
@@ -268,11 +308,38 @@ def run_probe(
                 "elapsed_seconds": None,
                 "error": None,
             }
+
+            if local_path:
+                try:
+                    image_bytes = _read_local_image(local_path)
+                except ProbeError as exc:
+                    message = str(exc)
+                    row["error"] = message
+                    row["elapsed_seconds"] = 0.0
+                    summary["failed"] += 1
+                    summary["errors"].append({"id": image_id, "error": message})
+                    summary["results"].append(row)
+                    continue
+                # 로컬 경로는 기록하지 않는다 — bytes 해시만 남긴다.
+                image_ref = client.content_ref(image_bytes)
+                source_image = None
+            else:
+                # presigned URL 은 **기록하지 않는다** — 참조만 남긴다.
+                image_ref = client.uri_ref(uri)
+                source_image = uri
+                redact_targets = [uri]
+
+            row["source_image_ref"] = image_ref
             try:
-                body = client.build_body(uri, language_hint=language_hint)
+                if image_bytes is not None:
+                    body = client.build_body_from_bytes(
+                        image_bytes, language_hint=language_hint
+                    )
+                else:
+                    body = client.build_body(uri, language_hint=language_hint)
             except Exception as exc:
                 message = client.redact(
-                    "{}: {}".format(type(exc).__name__, exc), token, [uri]
+                    "{}: {}".format(type(exc).__name__, exc), token, redact_targets
                 )
                 row["error"] = message
                 row["elapsed_seconds"] = 0.0
@@ -295,7 +362,7 @@ def run_probe(
                 )
             except (client.BudgetExceeded, client.BudgetUnverified,
                     client.BudgetLedgerCorrupt) as exc:
-                message = client.redact(str(exc), token, [uri])
+                message = client.redact(str(exc), token, redact_targets)
                 row["error"] = message
                 summary["failed"] += 1
                 summary["errors"].append({"id": image_id, "error": message})
@@ -306,7 +373,7 @@ def run_probe(
                 payload, elapsed = transport(body, token=token, timeout=timeout)
             except Exception as exc:
                 message = client.redact(
-                    "{}: {}".format(type(exc).__name__, exc), token, [uri]
+                    "{}: {}".format(type(exc).__name__, exc), token, redact_targets
                 )
                 _record_outcome(
                     call_id, "failed", reason=type(exc).__name__, ledger=ledger, lock=lock
@@ -323,7 +390,7 @@ def run_probe(
                 raw_path = raw_dir / "{}.json".format(stem)
                 # Vision 응답은 `context.uri` 로 **요청 URI 를 반사**할 수 있다.
                 # 저장 전에 URI·서명·토큰을 제거한다.
-                safe_payload = client.redact_payload(payload, token, [uri])
+                safe_payload = client.redact_payload(payload, token, redact_targets)
                 raw_path.write_text(
                     json.dumps(safe_payload, ensure_ascii=False, indent=2),
                     encoding="utf-8",
@@ -334,7 +401,8 @@ def run_probe(
                 try:
                     structure = vision_adapter.parse_response(
                         safe_payload,
-                        source_image=uri,
+                        source_image=source_image,
+                        source_image_ref=image_ref,
                         language_hint=language_hint,
                         run_id=run_id,
                     )

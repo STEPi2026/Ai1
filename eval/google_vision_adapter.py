@@ -258,6 +258,7 @@ def parse_response(
     payload: dict,
     *,
     source_image: str | None = None,
+    source_image_ref: str | None = None,
     language_hint: str | None = None,
     run_id: str | None = None,
 ) -> dict:
@@ -324,7 +325,9 @@ def parse_response(
 
     structure = {
         "run_id": run_id,
-        "source_image_ref": uri_ref(source_image) if source_image else None,
+        "source_image_ref": source_image_ref or (
+            uri_ref(source_image) if source_image else None
+        ),
         "source_image_ref_is_stable_id": False,
         "source_image_ref_note": (
             "source_image_ref 는 **URI 전체의 해시**다 — 같은 이미지여도 presigned URL 이 "

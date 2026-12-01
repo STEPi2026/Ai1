@@ -25,6 +25,21 @@ burnished-timer-460304-j7-2d6c39081c46.json
 eval/_local/
 eval/_local/**
 
+# 실제 학생 OCR 평가 자료 — 커밋 금지 (학생 이미지 · 정답 · OCR 결과 · 리포트)
+# 스크립트·README·manifest(파일명만)는 커밋한다.
+ocr실물/*.jpg
+ocr실물/*.jpeg
+ocr실물/*.png
+ocr실물/*.webp
+ocr실물/*.bmp
+ocr실물/*.tif
+ocr실물/*.tiff
+ocr실물/ground_truth/
+ocr실물/ocr_results/
+ocr실물/ocr_results_gemini/
+ocr실물/reports/
+ocr실물/_local/
+
 # ngrok / 터널 설정 — authtoken 이 들어갈 수 있으므로 저장소에 두지 않는다.
 # 실제 설정은 %LOCALAPPDATA%\ngrok\ngrok.yml 을 사용한다.
 ngrok.yml
