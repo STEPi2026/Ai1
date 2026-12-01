@@ -173,6 +173,76 @@ _REPOSITORY_ERROR_STATUS: dict[str, int] = {
     "E_RESOURCE_CONFLICT": 409,
 }
 
+# ---------------------------------------------------------------------------
+# 곁계산(side_work) 입력 계약 — 요청 형식 오류 코드 (곁계산 계약 §4.4)
+#
+# 분석을 수행하지 않은 '요청 형식' 오류이므로 REVIEW_REQUIRED(200)가 아니라
+# 422 로 거절한다. 기존 E_BAD_PROBLEM / E_UNRECOGNIZED / E_UNVERIFIABLE 와
+# 섞지 않는다.
+# ---------------------------------------------------------------------------
+_E_BAD_SOLUTION_INPUT = "E_BAD_SOLUTION_INPUT"
+_SOLUTION_STEP_ROLES = ("main", "side_work")
+
+
+def _bad_solution_input(reason: str, message: str) -> HTTPException:
+    """422 E_BAD_SOLUTION_INPUT — detail.reason 으로 원인을 고정한다."""
+    return HTTPException(
+        status_code=_DEFAULT_ERROR_STATUS,
+        detail={"code": _E_BAD_SOLUTION_INPUT, "reason": reason, "message": message},
+    )
+
+
+def _validate_solution_input(req: AnalyzeAttemptRequest) -> None:
+    """풀이 입력 형식을 분석 전에 검증한다 (곁계산 계약 §4.1).
+
+    - ``solution_text`` / ``solution_steps`` 중 정확히 하나 (missing/conflicting)
+    - ``role`` 값은 main | side_work 만 (invalid_role)
+    - main 단계가 1개 이상 (no_main_step)
+
+    단계 수·글자 수 상한은 여기서 보지 않는다 — 기존과 같은
+    ``E_INPUT_TOO_LARGE``(413/422) 계약을 유지하기 위해 파이프라인 검사가 맡는다.
+    """
+    has_text = req.solution_text is not None
+    has_steps = req.solution_steps is not None
+    if has_text and has_steps:
+        raise _bad_solution_input(
+            "conflicting_input",
+            "solution_text 와 solution_steps 를 동시에 보낼 수 없습니다 (정확히 하나).",
+        )
+    if not has_text and not has_steps:
+        raise _bad_solution_input(
+            "missing_input",
+            "solution_text 또는 solution_steps 중 하나가 필요합니다.",
+        )
+    if has_steps:
+        invalid = [
+            step.role
+            for step in req.solution_steps
+            if step.role not in _SOLUTION_STEP_ROLES
+        ]
+        if invalid:
+            raise _bad_solution_input(
+                "invalid_role",
+                f"알 수 없는 role 입니다: '{invalid[0]}' "
+                f"(허용: {', '.join(_SOLUTION_STEP_ROLES)})",
+            )
+        if all(step.role == "side_work" for step in req.solution_steps):
+            raise _bad_solution_input(
+                "no_main_step",
+                "main 역할의 단계가 최소 1개 필요합니다 (전부 side_work 일 수 없다).",
+            )
+
+
+def _request_solution_text(req: AnalyzeAttemptRequest) -> str:
+    """요청이 나타내는 풀이 원문.
+
+    ``solution_steps`` 입력은 줄바꿈으로 이어 붙인 문자열로 보관한다 — 저장본의
+    멱등/충돌 비교(``_assert_same_attempt``)와 기존 저장 구조를 그대로 쓰기 위해서다.
+    """
+    if req.solution_steps is not None:
+        return "\n".join(step.text for step in req.solution_steps)
+    return req.solution_text or ""
+
 
 @contextmanager
 def _resource_locks(repo, *resources):
@@ -324,12 +394,24 @@ def _build_attempt(
 
     attempted_at 은 엔드포인트가 요청 접수 시점에 넘긴다. 여기서 새로 만들면
     게이트 대기 시간만큼 시각이 밀린다.
+
+    ``solution_steps`` 입력은 **전체 목록 기준** 1-based ``step_no`` 와 요청이 준
+    역할을 그대로 쓴다(단계 index 를 원문 위치와 일치시킨다). 문자열 입력은
+    기존처럼 ``solution_text`` 를 단계 분리한다.
     """
+    steps: list[SolutionStep] = []
+    if req.solution_steps is not None:
+        steps = [
+            SolutionStep(step_no=i, latex_text=step.text, role=step.role)
+            for i, step in enumerate(req.solution_steps, start=1)
+        ]
     return StudentAttempt(
         attempt_id=attempt_id,
         student_id=req.student_id,
         problem_id=req.problem_id,
-        solution_text=req.solution_text,
+        solution_text=_request_solution_text(req),
+        steps=steps,
+        step_roles_declared=req.solution_steps is not None,
         attempted_at=attempted_at,
         problem_type=req.problem_type,
         target_form=req.target_form,
@@ -348,6 +430,8 @@ def _assert_same_attempt(stored: StudentAttempt, req: AnalyzeAttemptRequest) -> 
     """저장본 attempt 의 본문이 요청과 다르면 덮어쓰지 않고 충돌로 거절한다.
 
     A6 P1: problem_type/target_form 도 분석 결과를 바꾸므로 비교 대상에 넣는다.
+    곁계산: ``solution_steps`` 입력은 이어 붙인 문자열로 비교하고, 역할 순서가
+    다르면 같은 원문이어도 분석 결과가 달라지므로 충돌로 본다.
     """
     if (
         stored.problem_id,
@@ -358,7 +442,7 @@ def _assert_same_attempt(stored: StudentAttempt, req: AnalyzeAttemptRequest) -> 
     ) != (
         req.problem_id,
         req.student_id,
-        req.solution_text,
+        _request_solution_text(req),
         req.problem_type,
         req.target_form,
     ):
@@ -366,10 +450,20 @@ def _assert_same_attempt(stored: StudentAttempt, req: AnalyzeAttemptRequest) -> 
             "E_ATTEMPT_CONFLICT",
             f"attempt '{stored.attempt_id}' 가 이미 다른 내용으로 등록되어 있습니다.",
         )
+    if req.solution_steps is not None and [s.role for s in req.solution_steps] != [
+        s.role for s in stored.steps
+    ]:
+        raise RepositoryError(
+            "E_ATTEMPT_CONFLICT",
+            f"attempt '{stored.attempt_id}' 의 단계 역할이 이미 등록된 제출과 다릅니다.",
+        )
 
 
 def _build_step_list(analysis) -> list[StepView]:
     valid = analysis.api_response["valid"]
+    # 역할을 명시하지 않은 legacy(solution_text) 요청은 'unknown' 이다 — 기본값
+    # main 으로 보이게 하면 소비자가 역할을 확신한 것으로 오해한다.
+    roles_declared = analysis.attempt.step_roles_declared
     views: list[StepView] = []
     for step in analysis.attempt.steps:
         judgment = valid[step.step_no - 1] if step.step_no - 1 < len(valid) else None
@@ -386,6 +480,7 @@ def _build_step_list(analysis) -> list[StepView]:
                 skill_ids=list(step.skill_ids),
                 aligned_solution_step_no=step.aligned_step_no,
                 unrecognized=step.unrecognized,
+                step_role=step.role if roles_declared else "unknown",
             )
         )
     return views
@@ -575,7 +670,11 @@ def analyze_attempt_endpoint(
     Backend 전달 경계(PHASE 9-7): attempt_id/student_id 정규화와 Backend Skill
     코드 역변환을 먼저 수행하고, `state`/`mastery`/`observations` 는 AI¹ 로컬 엔진
     결과로만 보낸다(Backend 가 최종 Student State 를 소유).
+
+    곁계산(§4): 입력 형식(``solution_text``/``solution_steps`` 중 정확히 하나,
+    role 값, main 최소 1개)은 분석 전에 422 ``E_BAD_SOLUTION_INPUT`` 으로 거절한다.
     """
+    _validate_solution_input(req)
     attempt_id, req = _normalize_backend_request(attempt_id, req)
     _validate_new_problem_skills(req)
     received_at = utc_now()  # 정책 1: 요청 접수 시각

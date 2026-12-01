@@ -42,6 +42,7 @@ from app.taxonomy import (
 
 from .analyzer import (
     _MAX_PROBLEM_CHARS,
+    _MAX_SIDE_WORK_STEPS,
     _MAX_SOLUTION_CHARS,
     _MAX_STEPS,
     AnalysisError,
@@ -94,6 +95,13 @@ class SolutionStep(BaseModel):
     )
     unrecognized: bool = Field(
         False, description="이 단계가 인식/판정 불가였는지 (verifier 결과 반영)"
+    )
+    role: Literal["main", "side_work"] = Field(
+        "main",
+        description=(
+            "단계 역할. main=주 흐름(판정 대상), side_work=곁계산(판정하지 않음). "
+            "기본값 main 은 legacy solution_text 입력의 동작을 유지한다."
+        ),
     )
 
     @field_validator("step_no")
@@ -540,8 +548,15 @@ def align_attempt(
     n, m = len(att_steps), len(sol_steps)
     budget = _SolveBudget()
     cache: dict[tuple[str, str], MatchKind | None] = {}
+    # 곁계산(side_work)은 정답 단계와 대응시키지 않는다 — 판정 대상이 아닌 줄이
+    # 정답 단계를 차지하면 주 흐름의 정렬이 흐려진다. 행 전체를 None 으로 둔다.
     matrix: list[list[MatchKind | None]] = [
-        [_match_kind(att_steps[i].latex_text, sol_steps[j].latex_text, budget, cache) for j in range(m)]
+        [
+            None
+            if att_steps[i].role == "side_work"
+            else _match_kind(att_steps[i].latex_text, sol_steps[j].latex_text, budget, cache)
+            for j in range(m)
+        ]
         for i in range(n)
     ]
 
@@ -579,14 +594,24 @@ def align_attempt(
 
 
 def apply_alignment(attempt: StudentAttempt, alignment: StepAlignment) -> StudentAttempt:
-    """정렬 결과를 학생 단계의 aligned_step_no 에 반영한 복사본을 반환한다."""
+    """정렬 결과를 학생 단계의 aligned_step_no 에 반영한 복사본을 반환한다.
+
+    곁계산(side_work)은 판정 대상이 아니므로 정렬 결과가 있어도
+    ``aligned_step_no`` 를 항상 None 으로 남긴다 (곁계산 계약 §4.3).
+    """
     if alignment.attempt_id != attempt.attempt_id:
         raise ValueError("alignment 의 attempt_id 가 다릅니다")
     return attempt.model_copy(
         update={
             "steps": [
                 s.model_copy(
-                    update={"aligned_step_no": alignment.solution_step_for(s.step_no)}
+                    update={
+                        "aligned_step_no": (
+                            None
+                            if s.role == "side_work"
+                            else alignment.solution_step_for(s.step_no)
+                        )
+                    }
                 )
                 for s in attempt.steps
             ]
@@ -640,6 +665,13 @@ class StudentAttempt(BaseModel):
     )
     target_form: str | None = Field(
         None, description="A6 P1: expression 문제의 요구 결과 형태"
+    )
+    step_roles_declared: bool = Field(
+        False,
+        description=(
+            "요청이 solution_steps 로 단계 역할을 명시했는지. False(legacy "
+            "solution_text 경로)이면 응답 step_list[].step_role 은 'unknown' 이다."
+        ),
     )
     analysis: "AttemptAnalysis | None" = None
 
@@ -716,8 +748,16 @@ def _check_parsing(
     steps: list[str],
     solution_text: str,
     problem_type: str = "equation",
+    roles: list[str] | None = None,
 ) -> None:
-    """analyze()와 동일한 입력 정책 (에러 코드/메시지 유지)."""
+    """analyze()와 동일한 입력 정책 (에러 코드/메시지 유지).
+
+    ``roles`` 가 주어지면 곁계산(side_work) 단계를 main 상한과 분리해 센다 —
+    main ≤ ``_MAX_STEPS``, side_work ≤ ``_MAX_SIDE_WORK_STEPS``. 기존 상한은
+    올리지 않는다. 전체 글자 수 상한은 역할과 무관하게 그대로 적용한다.
+    ``roles`` 가 없거나 side_work 가 하나도 없으면 기존과 동일하게 전체 단계
+    수를 세고 **메시지도 동일하게** 유지한다(legacy 응답 불변).
+    """
     if not steps:
         raise AnalysisError("E_EMPTY_SOLUTION", "풀이 단계가 비어 있습니다.")
     if len(problem.problem_latex) > _MAX_PROBLEM_CHARS:
@@ -726,7 +766,21 @@ def _check_parsing(
         raise AnalysisError(
             "E_INPUT_TOO_LARGE", f"풀이 입력이 너무 깁니다 (최대 {_MAX_SOLUTION_CHARS}자)."
         )
-    if len(steps) > _MAX_STEPS:
+    side_count = sum(1 for role in (roles or ()) if role == "side_work")
+    if side_count:
+        main_count = len(steps) - side_count
+        if main_count > _MAX_STEPS:
+            raise AnalysisError(
+                "E_INPUT_TOO_LARGE",
+                f"주 흐름(main) 단계가 너무 많습니다 (최대 {_MAX_STEPS}단계).",
+            )
+        if side_count > _MAX_SIDE_WORK_STEPS:
+            raise AnalysisError(
+                "E_INPUT_TOO_LARGE",
+                f"곁계산(side_work) 단계가 너무 많습니다 "
+                f"(최대 {_MAX_SIDE_WORK_STEPS}단계).",
+            )
+    elif len(steps) > _MAX_STEPS:
         raise AnalysisError(
             "E_INPUT_TOO_LARGE", f"풀이 단계가 너무 많습니다 (최대 {_MAX_STEPS}단계)."
         )
@@ -972,12 +1026,14 @@ def analyze_attempt(
     validate_problem_mode(problem_type, target_form)
     steps = attempt.steps
     step_texts = [s.latex_text for s in steps]
-    _check_parsing(problem, step_texts, attempt.solution_text, problem_type)
+    # 단계 역할 — legacy solution_text 입력은 전부 main 이다(기본값).
+    roles = [s.role for s in steps]
+    _check_parsing(problem, step_texts, attempt.solution_text, problem_type, roles)
 
     verdict = (
-        verify_expression(problem.problem_latex, step_texts, target_form)
+        verify_expression(problem.problem_latex, step_texts, target_form, roles=roles)
         if problem_type == "expression"
-        else verify(problem.problem_latex, step_texts)
+        else verify(problem.problem_latex, step_texts, roles=roles)
     )
     if verdict.review_reasons:
         if not any(p is not None for p in verdict.parsed):
@@ -1124,7 +1180,7 @@ def analyze_attempt(
 
     # 응답 조립은 관측 루프 밖에서 한다. 연쇄 오류로 모든 후보가 억제되어
     # observations 가 비는 경우에도 UnboundLocalError 없이 응답해야 한다.
-    analysis_status = analysis_status_of(verdict)
+    analysis_status = analysis_status_of(verdict, roles)
     # 계약(AI② 합의): analysis_status != "ANALYZED" 이면 final_answer_present 는
     # 항상 null. unrecognized 로 REVIEW_REQUIRED 가 되는 부분 판정 경로에서도
     # 단정하지 않는다.

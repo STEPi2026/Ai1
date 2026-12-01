@@ -119,6 +119,9 @@ _ENGINES: dict[str, RuleStateEngine | BKTEngine] = {
 _MAX_PROBLEM_CHARS = 2000
 _MAX_SOLUTION_CHARS = 20000
 _MAX_STEPS = 30
+# 곁계산(side_work) 단계의 별도 상한. 기존 main 상한(_MAX_STEPS)을 올리지 않고
+# 새 상한을 둔다 (곁계산 계약 §4.1). 전체 글자 수 상한은 그대로 공유한다.
+_MAX_SIDE_WORK_STEPS = 30
 
 
 def get_engine(name: str) -> RuleStateEngine | BKTEngine:
@@ -145,7 +148,7 @@ _ANALYSIS_STATUS_BY_ERROR: dict[str, AnalysisStatus] = {
 }
 
 
-def analysis_status_of(verdict) -> AnalysisStatus:
+def analysis_status_of(verdict, roles: list[str] | None = None) -> AnalysisStatus:
     """verdict/parser 결과만으로 분석 상태를 결정한다. 원인·정답을 추측하지 않는다.
 
     - unrecognized 가 있거나 어떤 단계의 판정이 보류(None)면 REVIEW_REQUIRED
@@ -154,13 +157,20 @@ def analysis_status_of(verdict) -> AnalysisStatus:
       (correct=true/false 와는 별개의 개념이다)
     UNKNOWN 은 여기서 나오지 않는다 — 신뢰 가능한 단계 판정이 하나도 없으면
     위에서 E_UNRECOGNIZED / E_UNVERIFIABLE 로 거절된다.
+
+    ``roles`` 가 주어지면 곁계산(side_work) 단계는 판정 대상이 아니므로
+    보류(None) 판정으로 세지 않는다 — 곁계산 때문에 REVIEW_REQUIRED 가 되면
+    정상 분석이 판정 보류로 오해된다. ``roles`` 가 없으면(legacy) 기존과 같다.
     """
     if verdict.review_reasons:
         # A6 P1: 유형 오분류 가능성 등으로 판정 자체를 보류한 경우.
         return "REVIEW_REQUIRED"
     if verdict.unrecognized:
         return "REVIEW_REQUIRED"
-    if any(v is None for v in verdict.valid):
+    side = set()
+    if roles and len(roles) == len(verdict.valid):
+        side = {i for i, role in enumerate(roles) if role == "side_work"}
+    if any(v is None for i, v in enumerate(verdict.valid) if i not in side):
         return "REVIEW_REQUIRED"
     return "ANALYZED"
 

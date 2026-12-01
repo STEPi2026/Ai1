@@ -368,6 +368,8 @@ def test_step_list_shape():
         assert set(s) == {
             "step_no", "latex_text", "is_correct", "status",
             "skill_ids", "aligned_solution_step_no", "unrecognized",
+            # 곁계산 계약(2026-11-25) additive 필드 — legacy 입력은 'unknown'.
+            "step_role",
         }
     assert [s["status"] for s in steps] == ["correct"] * 4
     assert all(s["is_correct"] is True for s in steps)

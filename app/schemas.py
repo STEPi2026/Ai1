@@ -87,11 +87,31 @@ class CorrectSolutionInput(BaseModel):
     is_primary: bool = Field(True, description="대표 정답 풀이 여부")
 
 
+class AttemptSolutionStepInput(BaseModel):
+    """명시적 풀이 단계 1개 (곁계산 계약 §4.1).
+
+    ``role`` 은 일부러 ``Literal`` 로 좁히지 않는다. 잘못된 역할 값은 pydantic 의
+    일반 422 가 아니라 ``422 E_BAD_SOLUTION_INPUT`` / ``detail.reason=invalid_role``
+    로 거절해야 계약이 유지되기 때문이다(검증은 엔드포인트가 수행).
+    ``attached_to_step_no`` 는 v1 미지원이며 ``extra="forbid"`` 로 거절된다.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, description="단계 원문 (비어 있으면 422)")
+    role: str = Field(
+        "main", description="단계 역할: main(주 흐름) | side_work(곁계산). 기본 main"
+    )
+
+
 class AnalyzeAttemptRequest(BaseModel):
     """POST /api/v1/attempts/{attempt_id}/analyze 요청.
 
     저장소에 아직 없는 Problem/StudentAttempt 는 이 요청으로 '최초 등장 등록'한다.
     이미 등록된 attempt_id 는 저장본을 사용하므로 재요청이 이력을 덮어쓰지 않는다.
+
+    풀이 입력은 ``solution_text``(legacy)와 ``solution_steps``(역할 명시) 중
+    **정확히 하나**를 보낸다. 형식 위반은 422 ``E_BAD_SOLUTION_INPUT`` 이다.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -116,7 +136,21 @@ class AnalyzeAttemptRequest(BaseModel):
             "정규화한다(접두사 없음). 문자열은 선행 0 을 지우지 않고 그대로 보존한다."
         ),
     )
-    solution_text: str = Field(..., description="학생 풀이 원문")
+    solution_text: str | None = Field(
+        None,
+        description=(
+            "학생 풀이 원문 (legacy 입력). 이 필드와 solution_steps 중 정확히 하나를 "
+            "보낸다. 둘 다 또는 둘 다 없음은 422 E_BAD_SOLUTION_INPUT."
+        ),
+    )
+    solution_steps: list[AttemptSolutionStepInput] | None = Field(
+        None,
+        description=(
+            "명시적 단계 목록 (곁계산 계약 §4.1). 있으면 권위 입력으로 사용하며 "
+            "단계 번호는 **전체 목록 기준** 1-based 다. role='side_work' 단계는 "
+            "판정하지 않는다. solution_text 와 동시 전송은 422."
+        ),
+    )
     correct_solution: CorrectSolutionInput | None = Field(
         None, description="정답 풀이 (미제공 시 단계 정렬 없이 분석)"
     )
@@ -186,6 +220,14 @@ class StepView(BaseModel):
         None, description="정렬된 정답 풀이 단계 (미정렬이면 null)"
     )
     unrecognized: bool = Field(False, description="인식 실패/판정 불가 단계 여부")
+    step_role: Literal["main", "side_work", "unknown"] = Field(
+        "main",
+        description=(
+            "단계 역할. main=주 흐름, side_work=곁계산(is_correct/status 를 판정 "
+            "결과로 해석하지 않는다), unknown=역할 미지정(legacy solution_text 입력). "
+            "step_role 우선 규칙은 곁계산 계약 §4.2 를 따른다."
+        ),
+    )
 
 
 class AnalyzeAttemptResponse(BaseModel):

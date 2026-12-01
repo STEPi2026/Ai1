@@ -46,6 +46,25 @@ class Verdict:
     final_answer_present: bool | None = None
 
 
+def _side_indices(roles: list[str] | None, count: int) -> set[int]:
+    """곁계산(side_work) 단계의 0-based index 집합.
+
+    ``roles`` 가 없으면(legacy ``solution_text`` 경로) 빈 집합이다 — 기존 동작을
+    바꾸지 않는다. 길이가 맞지 않는 roles 는 계약 위반이므로 추측하지 않고
+    무시한다(모든 단계를 판정 대상으로 둔다).
+    """
+    if not roles or len(roles) != count:
+        return set()
+    return {i for i, role in enumerate(roles) if role == "side_work"}
+
+
+def _mask_side(values: list, side: set[int]) -> list:
+    """곁계산 index 를 None 으로 가린 복사본. (parsed 목록 투명화 공용)"""
+    if not side:
+        return list(values)
+    return [None if i in side else value for i, value in enumerate(values)]
+
+
 def _free_symbols(*nodes) -> set:
     syms = set()
     for node in nodes:
@@ -136,7 +155,10 @@ def _solution_value(node, target):
 
 
 def _answer_block_equation(
-    problem, parsed: list, budget: _SolveBudget | None
+    problem,
+    parsed: list,
+    budget: _SolveBudget | None,
+    skip: set[int] | None = None,
 ) -> AnswerBlock:
     """[equation] 마지막 답 블록이 해 진술인지 + 해 개수가 일치하는지.
 
@@ -155,6 +177,10 @@ def _answer_block_equation(
     새 solve() 를 호출하면 S2 예산 집계가 깨지므로 반드시 이 예산을 그대로 쓴다.
     해 값 집합(``solution_values``)은 verify() 의 보류 판정이 추가 solve 없이
     값 비교를 할 수 있도록 함께 돌려준다.
+
+    ``skip`` 은 곁계산(side_work) 단계의 0-based index 다. 곁계산은 판정 대상이
+    아니므로 답 블록 스캔에서 건너뛴다 — 마지막 줄이 곁계산이어도 주 흐름의
+    최종 답 판정이 흐려지지 않게 한다.
     """
     unknown = AnswerBlock(present=None, start_index=None, values=set(),
                           solution_count=None)
@@ -164,10 +190,18 @@ def _answer_block_equation(
     if len(syms) != 1:
         return unknown  # 자유변수 0개 또는 2개 이상
     target = syms[0]
-    if not parsed or parsed[-1] is None or parsed[-1][0] != "eq":
+    skipped = skip or set()
+    last_judged = next(
+        (i for i in range(len(parsed) - 1, -1, -1) if i not in skipped), None
+    )
+    if (
+        last_judged is None
+        or parsed[last_judged] is None
+        or parsed[last_judged][0] != "eq"
+    ):
         return unknown  # 마지막 단계가 unrecognized/비어 있음 — 단정하지 않는다
 
-    if _solution_value(parsed[-1], target) is None:
+    if _solution_value(parsed[last_judged], target) is None:
         # 항등/모순·미정리(2x=6, x^2=9)·다른 변수 등 — 해 진술이 아니다
         return AnswerBlock(present=False, start_index=None, values=set(),
                            solution_count=None)
@@ -198,6 +232,8 @@ def _answer_block_equation(
     presented = set()
     start_index: int | None = None
     for index in range(len(parsed) - 1, -1, -1):
+        if index in skipped:
+            continue  # 곁계산은 답 블록을 끊지 않는다
         value = _solution_value(parsed[index], target)
         if value is None:
             break  # 해 진술이 끊기면 거기까지가 답 블록이다
@@ -255,17 +291,26 @@ def _is_solution_block_review(
     return all(index >= block.start_index for index in false_indices)
 
 
-def _final_answer_present_expression(parsed: list, target_form: str | None) -> bool | None:
+def _final_answer_present_expression(
+    parsed: list, target_form: str | None, skip: set[int] | None = None
+) -> bool | None:
     """[expression] target_form 이 있고 마지막 단계가 단일 식이면 형태로 판정.
 
     target_form 이 없으면 항상 None. 마지막 단계가 등식이면 REVIEW_REQUIRED
     경로이므로 여기에 도달하지 않고, 인식 실패/빈 식이면 None.
+    ``skip``(곁계산 index)은 판정 대상이 아니므로 건너뛴다.
     """
     if target_form is None:
         return None
-    if not parsed or parsed[-1] is None or parsed[-1][0] != "expr":
+    skipped = skip or set()
+    last_judged = next(
+        (i for i in range(len(parsed) - 1, -1, -1) if i not in skipped), None
+    )
+    if last_judged is None or parsed[last_judged] is None:
         return None
-    return form_matches(parsed[-1][1], target_form)
+    if parsed[last_judged][0] != "expr":
+        return None
+    return form_matches(parsed[last_judged][1], target_form)
 
 
 class _SolveBudget:
@@ -479,26 +524,39 @@ def equivalent(a, b, budget: _SolveBudget | None = None) -> bool | None:
     return None  # 등식/식 혼합 — MVP에서는 보류
 
 
-def verify(problem_latex: str, steps: list[str]) -> Verdict:
+def verify(
+    problem_latex: str, steps: list[str], roles: list[str] | None = None
+) -> Verdict:
     """단계별 동치 판정 → valid[], 첫 오류 줄, 인식 실패 줄.
 
     - 등식이 아닌 줄(식 단독)과 파싱 실패 줄은 모두 unrecognized로 분리한다 (ADR-03).
     - 인식 실패 줄은 판정에서 제외하되, 그 뒤의 인식 성공 줄은 '바로 앞의 판정
       가능 줄'과 대조한다. 안 그러면 인식 실패 뒤의 오류가 통째로 누락된다.
+
+    ``roles`` 는 요청이 명시한 단계 역할 목록(``main`` | ``side_work``)이다.
+    곁계산은 판정 대상이 아니므로 **투명 단계**로 만든다 — ``parsed[i] = None``
+    으로 두어 기존 '인식 실패 줄 건너뛰기' 로직이 main→main 을 직접 대조하고,
+    ``valid[i] = None`` 이 된다. 곁계산은 인식 실패가 아니므로 ``unrecognized``
+    에도 넣지 않는다. ``roles`` 가 없으면(legacy) 기존과 완전히 동일하다.
     """
     if not steps:
         return Verdict(steps=[], parsed=[], valid=[], first_error_index=None, unrecognized=[])
 
+    side = _side_indices(roles, len(steps))
     raw = [parse_line(s) for s in steps]
     problem = parse_line(problem_latex)
     if problem is not None and problem[0] != "eq":
         problem = None  # 문제식은 등식이어야 판정 가능
 
-    # 등식만 판정 대상 — 식 단독 줄은 판정 불가로 간주 (unrecognized 포함)
-    parsed = [p if (p is not None and p[0] == "eq") else None for p in raw]
-    unrecognized = [i + 1 for i, p in enumerate(parsed) if p is None]
+    # 등식만 판정 대상 — 식 단독 줄은 판정 불가로 간주 (unrecognized 포함).
+    # 곁계산은 역할로 표시된 단계라 인식 여부와 무관하게 판정 대상이 아니다.
+    parsed = [
+        None if i in side else (p if (p is not None and p[0] == "eq") else None)
+        for i, p in enumerate(raw)
+    ]
+    unrecognized = [i + 1 for i, p in enumerate(parsed) if p is None and i not in side]
 
-    if any(has_function_notation(s) for s in steps):
+    if any(has_function_notation(steps[i]) for i in range(len(steps)) if i not in side):
         # 함수 표기는 P1 범위 밖이고, parse_line 이 f(x) 를 f*x 로 오독한다.
         # 판정을 보류해 정답/오답을 단정하지 않는다 (ADR-03).
         return Verdict(
@@ -533,7 +591,7 @@ def verify(problem_latex: str, steps: list[str]) -> Verdict:
 
     # 분기 답안(해를 여러 줄로 쓴 표기)이 값까지 정확하면, 단계 동치 판정만으로
     # 오답 확정하지 않고 REVIEW_REQUIRED 로 보류한다. correct 를 true 로 덮지 않는다.
-    block = _answer_block_equation(problem, parsed, budget)
+    block = _answer_block_equation(problem, parsed, budget, skip=side)
     reasons: list[str] = []
     if _is_solution_block_review(block, valid, unrecognized):
         reasons.append(REVIEW_SOLUTION_BLOCK)
@@ -563,6 +621,7 @@ def verify_expression(
     problem_latex: str,
     steps: list[str],
     target_form: str | None = None,
+    roles: list[str] | None = None,
 ) -> Verdict:
     """표현식(전개·인수분해·계산) 문제의 단계별 동치 + 형태 검사.
 
@@ -577,19 +636,26 @@ def verify_expression(
         (조용히 true/false 를 내면 오판이 저장된다)
 
     판정 불가는 False 가 아니라 None 으로 남긴다(ADR-03).
+
+    ``roles`` 의 곁계산(side_work)은 verify() 와 동일하게 투명 단계로 둔다 —
+    ``valid=None``, 인식 실패 목록 제외, 위 안전장치(등식 줄/함수 표기) 검사에서도
+    제외한다.
     """
     if not steps:
         return Verdict(steps=[], parsed=[], valid=[], first_error_index=None, unrecognized=[])
 
+    side = _side_indices(roles, len(steps))
     problem = parse_line(problem_latex)
     raw = [parse_line(step) for step in steps]
-    unrecognized = [i + 1 for i, node in enumerate(raw) if node is None]
+    unrecognized = [
+        i + 1 for i, node in enumerate(raw) if node is None and i not in side
+    ]
 
-    if any(has_function_notation(s) for s in steps):
+    if any(has_function_notation(steps[i]) for i in range(len(steps)) if i not in side):
         # 함수 표기는 P1 범위 밖. f(2) 가 f*2 로 오독되므로 판정하지 않는다.
         return Verdict(
             steps=steps,
-            parsed=raw,
+            parsed=_mask_side(raw, side),
             valid=[None] * len(steps),
             first_error_index=None,
             unrecognized=unrecognized,
@@ -601,7 +667,7 @@ def verify_expression(
         # 유형 선언(expression)과 실제 문제식이 어긋남 — 단정하지 않는다.
         return Verdict(
             steps=steps,
-            parsed=raw,
+            parsed=_mask_side(raw, side),
             valid=[None] * len(steps),
             first_error_index=None,
             unrecognized=unrecognized,
@@ -609,11 +675,15 @@ def verify_expression(
             review_reasons=[REVIEW_EXPRESSION_PROBLEM_NOT_EXPR],
         )
 
-    if any(node is not None and node[0] == "eq" for node in raw):
+    if any(
+        node is not None and node[0] == "eq"
+        for i, node in enumerate(raw)
+        if i not in side
+    ):
         # 표현식 문제인데 학생이 등식으로 썼다 → 문제 유형 오분류 가능성.
         return Verdict(
             steps=steps,
-            parsed=raw,
+            parsed=_mask_side(raw, side),
             valid=[None] * len(steps),
             first_error_index=None,
             unrecognized=unrecognized,
@@ -621,7 +691,10 @@ def verify_expression(
             review_reasons=[REVIEW_EXPRESSION_EQ_LINE],
         )
 
-    parsed = [node if (node is not None and node[0] == "expr") else None for node in raw]
+    parsed = [
+        node if (i not in side and node is not None and node[0] == "expr") else None
+        for i, node in enumerate(raw)
+    ]
 
     def _compare(i: int) -> tuple[bool | None, int | None]:
         """(동치 판정, 대조 기준 줄 번호 1-based). 기준이 없으면 None(문제식)."""
@@ -657,7 +730,9 @@ def verify_expression(
         unrecognized=unrecognized,
         ref_step_no=ref_step_no,
         form_violation_index=form_violation_index,
-        final_answer_present=_final_answer_present_expression(parsed, target_form),
+        final_answer_present=_final_answer_present_expression(
+            parsed, target_form, skip=side
+        ),
     )
 
 
