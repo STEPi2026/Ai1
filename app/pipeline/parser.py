@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from sympy import Basic
 from sympy.parsing.sympy_parser import (
     implicit_multiplication_application,
     parse_expr,
@@ -100,7 +101,14 @@ def normalize(text: str) -> str:
 
 
 def _expr(raw: str):
-    return parse_expr(raw, transformations=_TRANSFORMS, evaluate=True)
+    value = parse_expr(raw, transformations=_TRANSFORMS, evaluate=True)
+    # 'x=2, 3' 의 우변처럼 쉼표로 끝나면 parse_expr 이 SymPy 식이 아니라
+    # **파이썬 tuple** 을 돌려준다(``sympify("2, 3") == (2, 3)``). 그대로 두면
+    # 하위 판정 코드가 ``.free_symbols`` 를 찾다가 500 으로 터진다.
+    # 식이 아니므로 인식 실패로 돌린다(ADR-03: 인식 실패 ≠ 오답).
+    if not isinstance(value, Basic):
+        raise TypeError(f"식이 아님: {type(value).__name__}")
+    return value
 
 
 def parse_line(text: str):

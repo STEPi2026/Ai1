@@ -24,6 +24,17 @@ def test_parse_line_unbalanced_returns_none():
     assert parse_line("2x+=(3") is None
 
 
+def test_parse_line_comma_values_returns_none():
+    """'x=2, 3'의 우변은 SymPy 식이 아니라 파이썬 tuple이 된다.
+
+    그대로 통과시키면 하위 판정 코드가 ``.free_symbols`` 를 찾다가 500으로
+    터졌다(Backend 실연동 5436, 2026-12-01). 식이 아니므로 인식 실패로
+    돌린다 — 인식 실패 ≠ 오답(ADR-03).
+    """
+    assert parse_line("x=2, 3") is None
+    assert parse_line("2, 3") is None
+
+
 def test_split_steps_newline_and_arrow():
     assert split_steps("3x+5=20\n3x=15\nx=5") == ["3x+5=20", "3x=15", "x=5"]
     assert split_steps("3x+5=20 → 3x=15 → x=5") == ["3x+5=20", "3x=15", "x=5"]

@@ -18,6 +18,17 @@ def test_error_step_is_index_not_line():
     assert v.first_error_index == 3
 
 
+def test_comma_answer_line_is_unrecognized_not_crash():
+    """'x=2, 3' 처럼 해를 쉼표로 바로 쓴 줄은 인식 실패로 분리하고 500을 내지 않는다.
+
+    Backend 실연동(attempt 5436)에서 이 입력이 HTTP 500으로 떨어졌다.
+    """
+    v = verify("x^2-5x+6=0", ["(x-2)(x-3)=0", "x=2, 3"])
+    assert v.unrecognized == [2]
+    assert v.valid == [True, None]
+    assert v.first_error_index is None
+
+
 def test_unrecognized_line_is_none_not_error():
     # 인식 실패 줄은 오답으로 판정하지 않는다 (ADR-03)
     v = verify("2x=6", ["2x=6", "???인식불가", "x=3"])
