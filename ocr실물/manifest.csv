@@ -1,0 +1,22 @@
+﻿image,group,ground_truth,ocr_result,note
+"2022학년도_고3_9월_손글씨_(수1,_수2)_4.jpg",clean,"ground_truth/2022학년도_고3_9월_손글씨_(수1,_수2)_4.txt","ocr_results_gemini/2022학년도_고3_9월_손글씨_(수1,_수2)_4.json",고해상도 정돈 손글씨 1장 파일럿 (2026-12-06 재호출)
+KakaoTalk_20261201_134931279.png,clean,ground_truth/KakaoTalk_20261201_134931279.txt,ocr_results_gemini/KakaoTalk_20261201_134931279.json,정돈 손글씨 단순 문항(1~4번) 파일럿
+KakaoTalk_20261206_061120871.png,clean,ground_truth/KakaoTalk_20261206_061120871.txt,ocr_results_gemini/KakaoTalk_20261206_061120871.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061146421.png,clean,ground_truth/KakaoTalk_20261206_061146421.txt,ocr_results_gemini/KakaoTalk_20261206_061146421.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061207002.png,clean,ground_truth/KakaoTalk_20261206_061207002.txt,ocr_results_gemini/KakaoTalk_20261206_061207002.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061224651.png,clean,ground_truth/KakaoTalk_20261206_061224651.txt,ocr_results_gemini/KakaoTalk_20261206_061224651.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061318467.png,clean,ground_truth/KakaoTalk_20261206_061318467.txt,ocr_results_gemini/KakaoTalk_20261206_061318467.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061333226.png,clean,ground_truth/KakaoTalk_20261206_061333226.txt,ocr_results_gemini/KakaoTalk_20261206_061333226.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061352332.png,clean,ground_truth/KakaoTalk_20261206_061352332.txt,ocr_results_gemini/KakaoTalk_20261206_061352332.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061406512.png,clean,ground_truth/KakaoTalk_20261206_061406512.txt,ocr_results_gemini/KakaoTalk_20261206_061406512.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061421676.png,clean,ground_truth/KakaoTalk_20261206_061421676.txt,ocr_results_gemini/KakaoTalk_20261206_061421676.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061440215.png,clean,ground_truth/KakaoTalk_20261206_061440215.txt,ocr_results_gemini/KakaoTalk_20261206_061440215.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061452568.png,clean,ground_truth/KakaoTalk_20261206_061452568.txt,ocr_results_gemini/KakaoTalk_20261206_061452568.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061504442.png,clean,ground_truth/KakaoTalk_20261206_061504442.txt,ocr_results_gemini/KakaoTalk_20261206_061504442.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061524921.png,clean,ground_truth/KakaoTalk_20261206_061524921.txt,ocr_results_gemini/KakaoTalk_20261206_061524921.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061539445.png,clean,ground_truth/KakaoTalk_20261206_061539445.txt,ocr_results_gemini/KakaoTalk_20261206_061539445.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061556936.png,clean,ground_truth/KakaoTalk_20261206_061556936.txt,ocr_results_gemini/KakaoTalk_20261206_061556936.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061610730.png,clean,ground_truth/KakaoTalk_20261206_061610730.txt,ocr_results_gemini/KakaoTalk_20261206_061610730.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061624525.png,clean,ground_truth/KakaoTalk_20261206_061624525.txt,ocr_results_gemini/KakaoTalk_20261206_061624525.json,2026-12-06 신규 촬영(전체 페이지)
+KakaoTalk_20261206_061641706.png,clean,ground_truth/KakaoTalk_20261206_061641706.txt,ocr_results_gemini/KakaoTalk_20261206_061641706.json,2026-12-06 신규 촬영(전체 페이지)
+ocr 테스트.png,clean,ground_truth/ocr 테스트.txt,ocr_results_gemini/ocr 테스트.json,정돈 손글씨(5~7번) Gemini 테스트
